@@ -12,6 +12,7 @@ import java.util.UUID;
 
 @Service
 public class SagaRecoveryLockService {
+    private static final int MAX_RECOVERY_ATTEMPTS=5;
     private final SagaExecutorRepository executorRepository;
 
     public SagaRecoveryLockService(SagaExecutorRepository executorRepository) {
@@ -26,7 +27,7 @@ public class SagaRecoveryLockService {
         String token= UUID.randomUUID().toString();
         LocalDateTime lockedUntil=now.plusMinutes(2);
         int updatedRows=executorRepository.claimForRecovery(orderId,
-                List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),token,now,lockedUntil);
+                List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),token,now,lockedUntil,MAX_RECOVERY_ATTEMPTS);
         if(updatedRows==1){
             return token;
         }

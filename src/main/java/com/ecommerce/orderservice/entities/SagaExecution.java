@@ -40,6 +40,16 @@ public class SagaExecution {
     @Column(name = "recovery_locked_until")
     private LocalDateTime recoveryLockedUntil;
 
+    @Column(nullable = false)
+    private Integer recoveryAttempts=0;
+
+    private LocalDateTime lastRecoveryAttemptAt;
+
+    @Column(length = 1000)
+    private String lastRecoveryError;
+
+    private LocalDateTime nextRecoveryAt;
+
     public SagaExecution() {
     }
 
@@ -53,6 +63,38 @@ public class SagaExecution {
     @PreUpdate
     public void onUpdate() {
         updatedAt = LocalDateTime.now();
+    }
+
+    public LocalDateTime getNextRecoveryAt() {
+        return nextRecoveryAt;
+    }
+
+    public void setNextRecoveryAt(LocalDateTime nextRecoveryAt) {
+        this.nextRecoveryAt = nextRecoveryAt;
+    }
+
+    public Integer getRecoveryAttempts() {
+        return recoveryAttempts;
+    }
+
+    public void setRecoveryAttempts(Integer recoveryAttempts) {
+        this.recoveryAttempts = recoveryAttempts;
+    }
+
+    public LocalDateTime getLastRecoveryAttemptAt() {
+        return lastRecoveryAttemptAt;
+    }
+
+    public void setLastRecoveryAttemptAt(LocalDateTime lastRecoveryAttemptAt) {
+        this.lastRecoveryAttemptAt = lastRecoveryAttemptAt;
+    }
+
+    public String getLastRecoveryError() {
+        return lastRecoveryError;
+    }
+
+    public void setLastRecoveryError(String lastRecoveryError) {
+        this.lastRecoveryError = lastRecoveryError;
     }
 
     public String getRecoveryLockToken() {

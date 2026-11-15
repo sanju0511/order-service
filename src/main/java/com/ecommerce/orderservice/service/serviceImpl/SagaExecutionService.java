@@ -4,6 +4,7 @@ import com.ecommerce.orderservice.dto.SagaResponse;
 import com.ecommerce.orderservice.entities.SagaExecution;
 import com.ecommerce.orderservice.entities.SagaStatus;
 import com.ecommerce.orderservice.entities.SagaStep;
+import com.ecommerce.orderservice.exception.OrderNotFoundException;
 import com.ecommerce.orderservice.repository.SagaExecutorRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -11,15 +12,27 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
 public class SagaExecutionService {
+    private static final long BASE_RETRY_DEALY_MINUTES=1;
+    private static final long MAX_RETRY_DEALY_MINUTES=8;
     private final SagaExecutorRepository repository;
 
     public SagaExecutionService(SagaExecutorRepository repository) {
         this.repository = repository;
+    }
+
+
+    private Duration calculateRetryDelay(int recoveryAttempts){
+        long delayMinutes=BASE_RETRY_DEALY_MINUTES;
+        for (int i = 0; i < recoveryAttempts; i++) {
+            delayMinutes=Math.min(delayMinutes*2,MAX_RETRY_DEALY_MINUTES);
+        }
+        return Duration.ofMinutes(delayMinutes);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -112,6 +125,55 @@ public class SagaExecutionService {
         }
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markFailedWithRecoveryLock(Long orderId,String token,String reason) {
+
+        int updatedRows= repository.markFailedWithRecoveryLock(orderId, List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),
+                token,LocalDateTime.now(),SagaStatus.FAILED,reason);
+
+        if(updatedRows!=1){
+            throw new IllegalStateException("Cannot mark failed.Recovery claim is invalid or expired for order :"+orderId);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void incrementRecoveryAttempts(Long orderId,String token) {
+
+        int updatedRows= repository.incrementRecoveryAttempts(orderId, List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),
+                token,LocalDateTime.now());
+
+        if(updatedRows!=1){
+            throw new IllegalStateException("Cannot increment recovery attempts.Recovery claim is invalid or expired for order :"+orderId);
+        }
+    }
+
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordRecoveryError(Long orderId,String token,String error) {
+
+        String safeError=error==null?"Unknown recovery Error":error.substring(0,Math.min(error.length(),1000));
+
+        SagaExecution sagaExecution=repository.findByOrderId(orderId).orElseThrow(()->
+                new OrderNotFoundException("Order not found :"+orderId));
+
+        int attempts=sagaExecution.getRecoveryAttempts();
+
+        Duration delay=calculateRetryDelay(attempts);
+
+        LocalDateTime nextRecoveryAt=LocalDateTime.now().plus(delay);
+
+        int updatedRows= repository.recordRecoveryError(orderId,
+                List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),
+                token,
+                safeError,
+                LocalDateTime.now(),
+                nextRecoveryAt);
+
+        if(updatedRows!=1){
+            throw new IllegalStateException("Cannot record recovery error.claim is invalid or expired for order :"+orderId);
+        }
+    }
+
     @Transactional(readOnly = true)
     public SagaResponse getSagaByOrderId(Long orderId) {
 
@@ -123,7 +185,10 @@ public class SagaExecutionService {
                 saga.getStatus(),
                 saga.getFailureReason(),
                 saga.getCreatedAt(),
-                saga.getUpdatedAt()
+                saga.getUpdatedAt(),
+                saga.getRecoveryAttempts(),
+                saga.getLastRecoveryAttemptAt(),
+                saga.getLastRecoveryError()
         );
     }
     public SagaExecution getOrderDetails(Long orderId){

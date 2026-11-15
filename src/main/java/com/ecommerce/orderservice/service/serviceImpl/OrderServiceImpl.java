@@ -7,6 +7,7 @@ import com.ecommerce.orderservice.dto.StockOperationRequest;
 import com.ecommerce.orderservice.entities.IdempotencyRecord;
 import com.ecommerce.orderservice.entities.Order;
 import com.ecommerce.orderservice.entities.OrderStatus;
+import com.ecommerce.orderservice.entities.SagaStatus;
 import com.ecommerce.orderservice.exception.InvalidOrderStateException;
 import com.ecommerce.orderservice.exception.OrderNotFoundException;
 import com.ecommerce.orderservice.mapper.OrderMapperClass;
@@ -15,6 +16,7 @@ import com.ecommerce.orderservice.repository.OrderServiceRepository;
 import com.ecommerce.orderservice.service.OrderService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -22,6 +24,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -148,6 +151,17 @@ public class OrderServiceImpl implements OrderService {
             throw new InvalidOrderStateException("Only Created or Cancelled Order can be deleted");
         }
         repository.deleteById(id);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void updateOrderStatusWithRecoveryLock(Long orderId,String token,OrderStatus newStatus) {
+
+        int updatedRows= repository.updateOrderStatusWithRecoveryLock(orderId, List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),
+                token, LocalDateTime.now(),newStatus);
+
+        if(updatedRows!=1){
+            throw new IllegalStateException("Cannot update order Status.Recovery claim is invalid or expired for order :"+orderId);
+        }
     }
 
 

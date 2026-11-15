@@ -37,6 +37,14 @@ public class SagaExecutorRecovery {
             return "Recovery skipped:Saga is already claimed or is not eligible.";
         }
         try {
+            executionService.incrementRecoveryAttempts(orderId,token);
+        }catch (RuntimeException exception){
+            lockService.releaseRecoveryLock(orderId,token);
+            throw exception;
+        }
+
+
+        try {
             if (!lockService.isClaimValid(orderId, token)) {
                 return "Recovery stopped:Claim is no longer valid:";
             }
@@ -97,6 +105,14 @@ public class SagaExecutorRecovery {
                     return "Manual intervention is required for order:" + orderId;
             }
 
+        } catch (RuntimeException e) {
+            try {
+                executionService.recordRecoveryError(orderId,token,e.getMessage());
+            }catch (RuntimeException exception){
+                e.addSuppressed(exception);
+            }
+
+            throw e;
         }finally {
             lockService.releaseRecoveryLock(orderId,token);
         }
