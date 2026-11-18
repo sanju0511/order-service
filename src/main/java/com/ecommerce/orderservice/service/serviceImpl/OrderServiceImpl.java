@@ -74,7 +74,25 @@ public class OrderServiceImpl implements OrderService {
         try {
             idempotencyRepository.saveAndFlush(idempotencyRecord);
         }catch (DataIntegrityViolationException ex){
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"Another request is already using this key");
+            var concurrentRecord=idempotencyRepository.findByIdempotencyKey(idempotencyKey);
+
+            if(concurrentRecord.isEmpty()){
+                throw ex;
+            }
+            IdempotencyRecord record=concurrentRecord.get();
+
+            if(!Objects.equals(record.getRequestHash(), generateRequestHash(request))){
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Key exist with different request");
+            }
+
+            if("COMPLETED".equals(record.getStatus())){
+                Order order=repository.findById(record.getOrderId()).orElseThrow(()->
+                        new IllegalStateException("Previously created order is not found:"+record.getOrderId()));
+
+                return OrderMapperClass.toDto(order);
+            }
+
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"This request is already being processed.");
         }
 
         OrderResponse orderResponse=orchestrator.createOrder(request);
@@ -133,12 +151,40 @@ public class OrderServiceImpl implements OrderService {
     public OrderResponse updateStatus(Long id, OrderStatus status) {
         Order order=repository.findById(id).orElseThrow(()->
                 new OrderNotFoundException("Order not Found :"+id));
+        OrderStatus currentStatus=order.getOrderStatus();
+        boolean validTransition=false;
+        switch (currentStatus) {
+            case CREATED -> {
+                validTransition = (status == OrderStatus.CANCELLED ||
+                        status == OrderStatus.CONFIRMED);
+
+            }
+            case CONFIRMED -> {
+                validTransition = (status ==OrderStatus.SHIPPED);
+            }
+            case SHIPPED -> {
+                validTransition = (status == OrderStatus.CANCELLATION_REQUESTED || status == OrderStatus.DELIVERED);
+            }
+
+            case CANCELLATION_REQUESTED -> {
+                validTransition = (status == OrderStatus.CANCELLED || status == OrderStatus.SHIPPED);
+            }
+
+
+        }
+        if(!validTransition){
+            throw new InvalidOrderStateException("Invalid order status transition: "+currentStatus +"->"+status);
+        }
+
+
         if(status==OrderStatus.CONFIRMED){
             client.confirmStock(order.getProductId(),order.getId(),new StockOperationRequest(order.getQuantity()));
-        }else if(status==OrderStatus.CANCELLED){
+        }else if(status==OrderStatus.CANCELLED) {
+            if(currentStatus != OrderStatus.CREATED){
+                throw new InvalidOrderStateException("Cancellation workflow must be completed before marking order Cancelled");
+            }
+
             client.releaseStock(order.getProductId(), order.getId(), new StockOperationRequest(order.getQuantity()));
-        }else {
-            throw new InvalidOrderStateException("Invalid status change: "+id);
         }
         order.setOrderStatus(status);
         return OrderMapperClass.toDto(repository.save(order));

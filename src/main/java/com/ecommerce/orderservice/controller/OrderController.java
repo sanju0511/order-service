@@ -6,23 +6,30 @@ import com.ecommerce.orderservice.dto.OrderResponse;
 import com.ecommerce.orderservice.dto.SagaRecoveryDecision;
 import com.ecommerce.orderservice.dto.SagaResponse;
 import com.ecommerce.orderservice.entities.OrderStatus;
+import com.ecommerce.orderservice.entities.SagaExecution;
 import com.ecommerce.orderservice.service.serviceImpl.OrderServiceImpl;
 import com.ecommerce.orderservice.service.serviceImpl.SagaExecutionService;
 import com.ecommerce.orderservice.service.serviceImpl.SagaRecoveryDecisionService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
+@Validated
 @RestController
 @RequestMapping(value = "/orders")
 public class OrderController {
    private final OrderServiceImpl orderService;
    private final SagaRecoveryDecisionService recoveryDecisionService;
-
-
-
    private final SagaExecutionService executionService;
 
     public OrderController(OrderServiceImpl orderService, SagaRecoveryDecisionService recoveryDecisionService, SagaExecutionService executionService) {
@@ -46,7 +53,7 @@ public class OrderController {
     @GetMapping()
     public ResponseEntity<List<OrderResponse>> getAllOrders(){
         return  new ResponseEntity<>(orderService.getAllOrders(),HttpStatus.OK);
-    }
+    } 
 
     @PutMapping("/{id}/update")
     public ResponseEntity<OrderResponse> updateOrder(@PathVariable Long id
@@ -79,6 +86,17 @@ public class OrderController {
 
         SagaRecoveryDecision decision =
                 recoveryDecisionService.decide(id);
+
+        return ResponseEntity.ok(decision);
+    }
+
+    @GetMapping("/saga/manual-intervention")
+    public ResponseEntity<Page<SagaResponse>> getSagaRequiringForManualIntervention(
+           @Min(0) @RequestParam(defaultValue = "0") int page,
+          @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size
+            ) {
+     Pageable pageable= PageRequest.of(page,size,Sort.by("updatedAt").ascending());
+       Page<SagaResponse> decision =executionService.getSagasRequiringManualIntervention(pageable);
 
         return ResponseEntity.ok(decision);
     }

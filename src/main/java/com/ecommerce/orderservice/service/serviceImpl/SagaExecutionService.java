@@ -6,6 +6,10 @@ import com.ecommerce.orderservice.entities.SagaStatus;
 import com.ecommerce.orderservice.entities.SagaStep;
 import com.ecommerce.orderservice.exception.OrderNotFoundException;
 import com.ecommerce.orderservice.repository.SagaExecutorRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +24,7 @@ import java.util.List;
 public class SagaExecutionService {
     private static final long BASE_RETRY_DEALY_MINUTES=1;
     private static final long MAX_RETRY_DEALY_MINUTES=8;
+    private static final Logger log = LoggerFactory.getLogger(SagaExecutionService.class);
     private final SagaExecutorRepository repository;
 
     public SagaExecutionService(SagaExecutorRepository repository) {
@@ -147,6 +152,20 @@ public class SagaExecutionService {
         }
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int moveExhaustedSagasToManualIntervention() {
+
+        int updatedRows= repository.moveExhaustedSagasToManualIntervention(SagaStatus.FAILED,
+                List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),
+                5,
+                             "Maximum recovery attempts exceeded.Manual intervention is needed",
+                LocalDateTime.now());
+
+        log.warn("Marked {} exhausted sagas as FAILED:",updatedRows);
+
+       return updatedRows;
+    }
+
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordRecoveryError(Long orderId,String token,String error) {
@@ -191,6 +210,31 @@ public class SagaExecutionService {
                 saga.getLastRecoveryError()
         );
     }
+
+    @Transactional(readOnly = true)
+    public Page<SagaResponse> getSagasRequiringManualIntervention(Pageable pageable) {
+
+        return repository
+                .findByStatusOrderByUpdatedAtAsc(
+                        SagaStatus.MANUAL_INTERVENTION,pageable
+                )
+                .stream()
+                .map(saga -> new SagaResponse(
+                        saga.getOrderId(),
+                        saga.getCurrentStep(),
+                        saga.getStatus(),
+                        saga.getFailureReason(),
+                        saga.getCreatedAt(),
+                        saga.getUpdatedAt(),
+                        saga.getRecoveryAttempts(),
+                        saga.getLastRecoveryAttemptAt(),
+                        saga.getLastRecoveryError()
+                ))
+                .toList();
+    }
+
+
+
     public SagaExecution getOrderDetails(Long orderId){
         return repository.findByOrderId(orderId).orElseThrow(()->
             new ResponseStatusException(HttpStatus.NOT_FOUND,"Order not found :"+orderId)

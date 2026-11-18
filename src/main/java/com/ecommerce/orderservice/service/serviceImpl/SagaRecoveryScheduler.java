@@ -27,14 +27,20 @@ public class SagaRecoveryScheduler {
 
     private final SagaExecutorRepository repository;
     private final SagaExecutorRecovery recovery;
+    private final SagaExecutionService executionService;
 
-    public SagaRecoveryScheduler(SagaExecutorRepository repository, SagaExecutorRecovery recovery) {
+    public SagaRecoveryScheduler(SagaExecutorRepository repository, SagaExecutorRecovery recovery, SagaExecutionService executionService) {
         this.repository = repository;
         this.recovery = recovery;
+        this.executionService = executionService;
     }
 
     @Scheduled(fixedRate = 60000)
     public void findUnfinishedStages(){
+
+        int updatedRows=executionService.moveExhaustedSagasToManualIntervention();
+        log.info("Exhausted saga processing completed. Updated records :{}",updatedRows);
+
         LocalDateTime cutoffTime = LocalDateTime.now().minusMinutes(2);
         Slice<SagaExecution> unfinishedStages=repository.findEligibleSagasForRecovery(
                 List.of(SagaStatus.RUNNING,SagaStatus.COMPENSATING),

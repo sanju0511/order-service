@@ -4,6 +4,7 @@ import com.ecommerce.orderservice.entities.SagaExecution;
 import com.ecommerce.orderservice.entities.SagaStatus;
 import com.ecommerce.orderservice.entities.SagaStep;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -25,6 +26,9 @@ public interface SagaExecutorRepository extends JpaRepository<SagaExecution,Long
             LocalDateTime cutoffTime,
             Pageable pageable
     );
+
+    Page<SagaExecution> findByStatusOrderByUpdatedAtAsc(SagaStatus status,
+                                                        Pageable pageable);
 
 
     @Query("""
@@ -221,7 +225,7 @@ public interface SagaExecutorRepository extends JpaRepository<SagaExecution,Long
     @Modifying(clearAutomatically = true,flushAutomatically = true)
     @Query("""
    Update SagaExecution s Set
-      s.status=:failedStatus,
+      s.status=:targetStatus,
       s.updatedAt=:now,
       s.failureReason=:reason,
       s.recoveryLockedUntil=null,
@@ -231,7 +235,7 @@ public interface SagaExecutorRepository extends JpaRepository<SagaExecution,Long
     and s.recoveryAttempts>=:maxAttempts
     and  (s.recoveryLockedUntil is NULL or s.recoveryLockedUntil<=:now)
 """)
-    int failExhaustedSagas(@Param("failedStatus") SagaStatus failedStatus,
+    int moveExhaustedSagasToManualIntervention(@Param("targetStatus") SagaStatus targetStatus,
                             @Param("statuses") List<SagaStatus> statuses,
                             @Param("maxAttempts") int maxAttempts,
                             @Param("reason") String reason,
